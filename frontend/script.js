@@ -1,6 +1,7 @@
 const state = {
   roles: [],
   role: null,
+  userId: null,
   menu: [],
   selected: null,
   page: 1,
@@ -19,8 +20,9 @@ const state = {
 const dom = {
   roleDisplay: document.getElementById('roleDisplay'),
   roleOptions: document.getElementById('roleOptions'),
+  userIdInput: document.getElementById('userIdInput'),
+  switchUserBtn: document.getElementById('switchUserBtn'),
   menu: document.getElementById('menu'),
-  accessFlag: document.getElementById('accessFlag'),
   columns: document.getElementById('columns'),
   tableContainer: document.getElementById('tableContainer'),
   prevPage: document.getElementById('prevPage'),
@@ -30,7 +32,6 @@ const dom = {
   editHint: document.getElementById('editHint'),
   editForm: document.getElementById('editForm'),
   saveEdit: document.getElementById('saveEdit'),
-  editAccessFlag: document.getElementById('editAccessFlag'),
   editModal: document.getElementById('editModal'),
   editTitle: document.getElementById('editTitle'),
   editSubtitle: document.getElementById('editSubtitle'),
@@ -103,20 +104,15 @@ function renderMenu() {
     if (state.selected === item.name) div.classList.add('active');
 
     const left = document.createElement('div');
-    left.innerHTML = `<div><strong>${item.displayName || item.name}</strong></div><div class="menu-item-sub">${item.name}</div>`;
+    left.className = 'menu-item-content';
+    left.innerHTML = `<strong>${item.displayName || item.name}</strong>`;
 
     const right = document.createElement('div');
     right.className = 'item-meta';
     const type = document.createElement('span');
-    type.className = 'type-label';
-    type.textContent = item.type === 'VIEW' ? 'VIEW' : 'TABLE';
-
-    const badge = document.createElement('span');
-    badge.className = `pill ${item.accessMode.toLowerCase()}`;
-    badge.textContent = item.accessMode;
-
+    type.className = `type-badge ${item.type === 'VIEW' ? 'view' : 'table'}`;
+    type.textContent = item.type === 'VIEW' ? '视图' : '表';
     right.appendChild(type);
-    right.appendChild(badge);
 
     div.appendChild(left);
     div.appendChild(right);
@@ -133,6 +129,14 @@ function renderMenu() {
   });
 }
 
+// 从列注释中提取简洁的中文标签（移除括号中的英文说明）
+function extractLabel(columnComment, fallback) {
+  if (!columnComment || !columnComment.trim()) return fallback;
+  // 移除括号及其内容（如"检验单状态（ORDERED=已开单...）"变为"检验单状态"）
+  const cleaned = columnComment.replace(/[（(][^）)]*[）)]/g, '').trim();
+  return cleaned || columnComment.trim();
+}
+
 function renderColumns(columns) {
   dom.columns.innerHTML = '';
   if (!columns || !columns.length) {
@@ -140,10 +144,12 @@ function renderColumns(columns) {
     return;
   }
   columns.forEach((col) => {
-    const label = col.columnComment && col.columnComment.trim() ? col.columnComment : col.name;
+    const label = extractLabel(col.columnComment, col.name);
+    // 简化类型显示，只显示可空信息
+    const nullableText = col.isNullable === 'NO' ? '' : '';
     const chip = document.createElement('div');
     chip.className = 'column-chip';
-    chip.innerHTML = `<strong>${label}</strong><span>${col.name} · ${col.dataType}${col.isNullable === 'NO' ? '' : ' (nullable)'}</span>`;
+    chip.innerHTML = `<strong>${label}</strong>${nullableText ? `<span>${nullableText}</span>` : ''}`;
     dom.columns.appendChild(chip);
   });
 }
@@ -160,8 +166,8 @@ function renderTable(columns, rows) {
   headers.forEach((h, idx) => {
     const th = document.createElement('th');
     const col = columns[idx];
-    const label = col.columnComment && col.columnComment.trim() ? col.columnComment : h;
-    th.innerHTML = `<div>${label}</div><div class="th-sub">${h}</div>`;
+    const label = extractLabel(col.columnComment, h);
+    th.textContent = label;
     headRow.appendChild(th);
   });
   thead.appendChild(headRow);
@@ -191,23 +197,18 @@ function renderTable(columns, rows) {
 }
 
 function renderObjectView(data) {
-  dom.accessFlag.textContent = data.object.writable ? '✏️ 具备写权限 (RW)' : '只读 (R)';
-  dom.accessFlag.className = `access-flag ${data.object.writable ? '' : 'readonly'}`;
-
   state.objectInfo = data.object;
   state.columns = data.columns || [];
   state.rows = data.rows || [];
   state.insertExample = {};
   state.pkColumns = state.columns.filter((c) => c.columnKey === 'PRI').map((c) => c.name);
   if (!state.pkColumns.length && state.columns.length) {
-    // 回退：无主键时用首列做定位（仅用于演示环境）
     state.pkColumns = [state.columns[0].name];
   }
 
   if (dom.insertBtn) {
     dom.insertBtn.style.display = data.object.insertable ? 'inline-flex' : 'none';
     dom.insertBtn.disabled = !data.object.insertable;
-    dom.insertBtn.title = data.object.insertable ? '插入示例数据' : '当前角色无插入权限';
   }
 
   renderColumns(data.columns || []);
@@ -250,11 +251,22 @@ async function loadMenu(role) {
     } else {
       dom.tableContainer.innerHTML = '';
       dom.columns.innerHTML = '';
-      dom.accessFlag.textContent = '只读';
+      dom.tableContainer.innerHTML = '';
+      dom.columns.innerHTML = '';
     }
   } catch (err) {
     showNotification(err.message);
   }
+}
+
+function buildApiUrl(base, params = {}) {
+  const url = new URL(base, window.location.origin);
+  url.searchParams.set('role', state.role);
+  if (state.userId) {
+    url.searchParams.set('userId', state.userId);
+  }
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  return url.pathname + url.search;
 }
 
 async function loadObject(objectName, page = state.page) {
@@ -262,7 +274,7 @@ async function loadObject(objectName, page = state.page) {
     state.selectedRow = null;
     dom.tableContainer.innerHTML = '<div class="empty">加载中...</div>';
     const data = await fetchJson(
-      `/api/objects/${encodeURIComponent(objectName)}?role=${encodeURIComponent(state.role)}&page=${page}&pageSize=${state.pageSize}`
+      buildApiUrl(`/api/objects/${encodeURIComponent(objectName)}`, { page, pageSize: state.pageSize })
     );
     state.page = page;
     state.total = data.pagination.total;
@@ -330,7 +342,7 @@ if (dom.insertBtn) {
     state.selectedRow = null;
     try {
       const resp = await fetchJson(
-        `/api/objects/${encodeURIComponent(state.selected)}/example?role=${encodeURIComponent(state.role)}`
+        buildApiUrl(`/api/objects/${encodeURIComponent(state.selected)}/example`)
       );
       state.insertExample = resp.example || {};
     } catch (err) {
@@ -350,9 +362,19 @@ function buildInsertExampleLocal() {
   const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
   const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  const uniqueSuffix = Date.now().toString(36);
-  // 使用时间戳生成更大的随机偏移，避免主键冲突
-  const randomOffset = Math.floor(Math.random() * 10000) + Date.now() % 100000;
+  const uniqueSuffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  
+  // 从现有数据中获取最大主键值（如果有的话）
+  const getMaxPkValue = (colName) => {
+    if (!state.rows || !state.rows.length) return 0;
+    let maxVal = 0;
+    state.rows.forEach(row => {
+      const val = Number(row[colName]);
+      if (!isNaN(val) && val > maxVal) maxVal = val;
+    });
+    return maxVal;
+  };
+  
   const example = {};
 
   state.columns.forEach((col) => {
@@ -372,8 +394,11 @@ function buildInsertExampleLocal() {
     if (autoIncrement) {
       val = '';
     } else if (col.columnKey === 'PRI') {
+      // 为主键生成不冲突的值
       if (type.includes('int') || type.includes('decimal') || type.includes('numeric')) {
-        val = Number(Date.now() % 100000) + Math.floor(Math.random() * 10000);
+        const maxExisting = getMaxPkValue(col.name);
+        const randomOffset = Math.floor(Math.random() * 1000) + 1;
+        val = maxExisting + randomOffset;
       } else {
         val = `${col.name}_${uniqueSuffix}`;
       }
@@ -386,8 +411,9 @@ function buildInsertExampleLocal() {
     } else if (comment.includes('日期') || comment.includes('时间')) {
       val = `${dateStr} ${timeStr}`;
     } else if (type.includes('int') || type.includes('decimal') || type.includes('numeric') || type.includes('float')) {
-      // 对于数字类型，优先使用 sample 值；如果没有则使用随机值（避免外键冲突）
-      val = val !== undefined && val !== null ? val : (sample !== undefined && sample !== null ? sample : randomOffset);
+      // 对于数字类型，优先使用 sample 值；如果没有则生成随机值
+      const fallbackNumber = Math.floor(Math.random() * 10000) + 1;
+      val = val !== undefined && val !== null ? val : (sample !== undefined && sample !== null ? sample : fallbackNumber);
     } else if (type.includes('char') || type.includes('text') || type.includes('enum')) {
       const base = val !== undefined && val !== null ? String(val) : `${col.name}_${uniqueSuffix}`;
       val = base.slice(0, maxLength);
@@ -405,11 +431,6 @@ function buildForm(mode = 'edit') {
   const writable = state.objectInfo && state.objectInfo.writable;
   const insertable = state.objectInfo && state.objectInfo.insertable;
   const isInsert = mode === 'insert';
-
-  dom.editAccessFlag.textContent = isInsert ? (insertable ? '🆕 可插入' : '插入受限') : writable ? '✏️ 可写' : '只读';
-  dom.editAccessFlag.className = `access-flag ${
-    isInsert ? (insertable ? '' : 'readonly') : writable ? '' : 'readonly'
-  }`;
 
   if (!state.selected || !state.objectInfo) {
     dom.editHint.textContent = '选择左侧对象后可操作。';
@@ -495,7 +516,7 @@ function openEditModal(mode = 'edit') {
   if (!buildForm(mode)) return;
   dom.editTitle.textContent =
     mode === 'insert' ? `插入 ${state.objectInfo.displayName || state.objectInfo.name}` : state.objectInfo.displayName || state.objectInfo.name;
-  dom.editSubtitle.textContent = `${state.objectInfo.name} · ${mode === 'insert' ? 'INSERT' : 'EDIT'} · ${state.objectInfo.type}`;
+  dom.editSubtitle.textContent = mode === 'insert' ? '新增记录' : '编辑记录';
   dom.saveEdit.textContent = mode === 'insert' ? '提交插入' : '保存修改';
   dom.editModal.classList.remove('hidden');
 }
@@ -556,7 +577,7 @@ async function submitUpdate() {
     return;
   }
   try {
-    await fetchJson(`/api/objects/${encodeURIComponent(state.selected)}?role=${encodeURIComponent(state.role)}`, {
+    await fetchJson(buildApiUrl(`/api/objects/${encodeURIComponent(state.selected)}`), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data, where })
@@ -577,7 +598,7 @@ async function submitInsert() {
     return;
   }
   try {
-    await fetchJson(`/api/objects/${encodeURIComponent(state.selected)}?role=${encodeURIComponent(state.role)}`, {
+    await fetchJson(buildApiUrl(`/api/objects/${encodeURIComponent(state.selected)}`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data })
@@ -597,5 +618,29 @@ dom.saveEdit.addEventListener('click', () => {
     submitUpdate();
   }
 });
+
+// 用户切换功能
+if (dom.switchUserBtn) {
+  dom.switchUserBtn.addEventListener('click', () => {
+    const userId = dom.userIdInput.value.trim();
+    if (userId) {
+      state.userId = userId;
+      showNotification(`已切换到用户 ID: ${userId}`, { type: 'success', duration: 1500 });
+    } else {
+      state.userId = null;
+      showNotification('已重置为默认用户', { type: 'success', duration: 1500 });
+    }
+    // 刷新当前数据
+    if (state.selected) {
+      loadObject(state.selected, state.page);
+    }
+  });
+  
+  dom.userIdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      dom.switchUserBtn.click();
+    }
+  });
+}
 
 loadRoles();

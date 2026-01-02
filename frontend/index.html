@@ -3,17 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hospital Admin Console</title>
+    <title>医院管理系统</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <div class="topbar">
       <div class="brand">
-        <h1>Hospital Admin</h1>
-        <span>data-first</span>
+        <h1>医院管理系统</h1>
       </div>
       <div class="top-actions">
         <a class="button ghost" href="routines.html">游标/过程</a>
+        <div class="user-switcher">
+          <label>用户ID</label>
+          <input type="number" id="userIdInput" class="user-id-input" placeholder="输入ID" min="1" />
+          <button id="switchUserBtn" class="switch-user-btn">切换</button>
+        </div>
         <div class="role-switcher custom-select" id="roleSwitcher">
           <label>角色</label>
           <div id="roleDisplay" class="role-display">选择角色</div>
@@ -24,7 +28,6 @@
 
     <div class="layout">
       <aside class="sidebar">
-        <h2>可见对象</h2>
         <div id="menu" class="menu-list"></div>
       </aside>
       <main class="content">
@@ -33,7 +36,6 @@
           <div class="panel-header">
             <h3>列信息</h3>
             <div class="panel-actions">
-              <div id="accessFlag" class="access-flag readonly">只读</div>
               <button id="toggleColumns" class="button ghost">收起</button>
             </div>
           </div>
@@ -78,7 +80,6 @@
           <button id="editClose" class="button">关闭</button>
         </div>
         <div class="modal-body">
-          <div id="editAccessFlag" class="access-flag readonly">只读</div>
           <div id="editHint" class="edit-hint"></div>
           <div id="editForm" class="edit-form"></div>
         </div>

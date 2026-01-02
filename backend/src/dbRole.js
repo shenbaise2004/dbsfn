@@ -20,7 +20,19 @@ async function setRole(roleName, transaction) {
   }
 }
 
+async function setSimulatedUserId(userId, transaction) {
+  if (userId) {
+    await sequelize.query(`SET @simulated_user_id = :userId`, {
+      replacements: { userId: Number(userId) },
+      transaction
+    });
+  } else {
+    await sequelize.query(`SET @simulated_user_id = NULL`, { transaction });
+  }
+}
+
 module.exports = {
   sanitizeIdentifier,
-  setRole
+  setRole,
+  setSimulatedUserId
 };

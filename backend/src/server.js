@@ -21,6 +21,64 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// 用户切换功能：定义哪些对象支持按用户ID过滤
+// skipViewFilter: true 表示视图本身已做过滤，需要直接查询底层表
+const USER_FILTER_CONFIG = {
+  // 基础表
+  'patient': { column: 'patient_id', type: 'patient' },
+  'staff': { column: 'staff_id', type: 'staff' },
+  // 视图 - 这些视图本身有过滤逻辑，需要特殊处理
+  'v_current_staff': { column: 'staff_id', type: 'staff', useBaseTable: 'staff' },
+  'v_current_patient': { column: 'patient_id', type: 'patient', useBaseTable: 'patient' },
+  'v_current_staff_departments': { column: 'staff_id', type: 'staff' },
+  'v_patient_my_encounters': { column: 'patient_id', type: 'patient' },
+  'v_patient_my_prescriptions': { column: 'patient_id', type: 'patient' },
+  'v_patient_my_lab_results': { column: 'patient_id', type: 'patient' },
+};
+
+// 为某些视图提供基于userId的替代查询（直接查询基础表）
+const VIEW_OVERRIDE_QUERIES = {
+  'v_current_patient': (userId) => `
+    SELECT 
+      p.patient_id, p.patient_no, p.patient_name, p.gender, p.birth_date,
+      p.phone, p.address, p.blood_type, p.allergy_history
+    FROM patient p
+    WHERE p.patient_id = ${Number(userId)}
+  `,
+  'v_current_staff': (userId) => `
+    SELECT 
+      s.staff_id, s.staff_no, s.staff_name, s.title, s.phone, s.email,
+      sd.department_id AS primary_department_id,
+      d.department_name AS primary_department_name,
+      s.is_active
+    FROM staff s
+    LEFT JOIN staff_department sd ON sd.staff_id = s.staff_id AND sd.is_primary = 1
+    LEFT JOIN department d ON d.department_id = sd.department_id
+    WHERE s.staff_id = ${Number(userId)}
+  `
+};
+
+// 构建带用户过滤的SQL查询
+function buildUserFilteredQuery(objectName, userId, baseQuery, isCount = false) {
+  const filterConfig = USER_FILTER_CONFIG[objectName];
+  if (!userId || !filterConfig) {
+    return { sql: baseQuery, replacements: {} };
+  }
+  
+  // 添加 WHERE 条件
+  const whereClause = `WHERE \`${filterConfig.column}\` = :filterUserId`;
+  if (isCount) {
+    return {
+      sql: `SELECT COUNT(*) AS total FROM \`${objectName}\` ${whereClause}`,
+      replacements: { filterUserId: Number(userId) }
+    };
+  }
+  return {
+    sql: `SELECT * FROM \`${objectName}\` ${whereClause} LIMIT :limit OFFSET :offset`,
+    replacements: { filterUserId: Number(userId) }
+  };
+}
+
 function nowStrings(offsetMinutes = 0) {
   const d = new Date(Date.now() + offsetMinutes * 60000);
   const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
@@ -163,6 +221,7 @@ app.get('/api/menu', async (req, res) => {
 
 app.get('/api/objects/:name', async (req, res) => {
   const role = req.query.role || 'super_admin';
+  const userId = req.query.userId || null;
   const objectName = sanitizeIdentifier(req.params.name);
   const page = Number(req.query.page || 1);
   const pageSize = Number(req.query.pageSize || 20);
@@ -198,17 +257,56 @@ app.get('/api/objects/:name', async (req, res) => {
         }
       );
 
-      const rows = await sequelize.query(
-        `SELECT * FROM \`${objectName}\` LIMIT :limit OFFSET :offset`,
-        {
-          replacements: { limit: pageSize, offset: (page - 1) * pageSize },
+      // 构建带用户过滤的查询
+      const filterConfig = USER_FILTER_CONFIG[objectName];
+      let rowsSql, rowsReplacements;
+      let rows;
+      
+      // 检查是否有覆盖查询（针对带有USER()过滤的视图）
+      if (userId && VIEW_OVERRIDE_QUERIES[objectName]) {
+        // 使用覆盖查询直接从基础表获取数据，绕过视图的USER()过滤
+        rowsSql = VIEW_OVERRIDE_QUERIES[objectName](userId);
+        rows = await sequelize.query(rowsSql, {
           type: QueryTypes.SELECT,
           transaction
-        }
-      );
+        });
+      } else if (userId && filterConfig) {
+        // 普通表/视图使用WHERE子句过滤
+        rowsSql = `SELECT * FROM \`${objectName}\` WHERE \`${filterConfig.column}\` = :filterUserId LIMIT :limit OFFSET :offset`;
+        rowsReplacements = { filterUserId: Number(userId), limit: pageSize, offset: (page - 1) * pageSize };
+        rows = await sequelize.query(rowsSql, {
+          replacements: rowsReplacements,
+          type: QueryTypes.SELECT,
+          transaction
+        });
+      } else {
+        // 无过滤，正常分页查询
+        rowsSql = `SELECT * FROM \`${objectName}\` LIMIT :limit OFFSET :offset`;
+        rowsReplacements = { limit: pageSize, offset: (page - 1) * pageSize };
+        rows = await sequelize.query(rowsSql, {
+          replacements: rowsReplacements,
+          type: QueryTypes.SELECT,
+          transaction
+        });
+      }
+
       let total = null;
       try {
-        const countRows = await sequelize.query(`SELECT COUNT(*) AS total FROM \`${objectName}\``, {
+        let countSql, countReplacements;
+        if (userId && VIEW_OVERRIDE_QUERIES[objectName]) {
+          // 覆盖查询的count
+          const baseTable = filterConfig?.useBaseTable || objectName;
+          countSql = `SELECT COUNT(*) AS total FROM \`${baseTable}\` WHERE \`${filterConfig.column}\` = :filterUserId`;
+          countReplacements = { filterUserId: Number(userId) };
+        } else if (userId && filterConfig) {
+          countSql = `SELECT COUNT(*) AS total FROM \`${objectName}\` WHERE \`${filterConfig.column}\` = :filterUserId`;
+          countReplacements = { filterUserId: Number(userId) };
+        } else {
+          countSql = `SELECT COUNT(*) AS total FROM \`${objectName}\``;
+          countReplacements = {};
+        }
+        const countRows = await sequelize.query(countSql, {
+          replacements: countReplacements,
           type: QueryTypes.SELECT,
           transaction
         });
@@ -351,6 +449,32 @@ async function fetchSampleRow(table, transaction) {
   return rows?.[0] || null;
 }
 
+async function generateUniquePrimaryKey(objectName, columnName, columnType, transaction) {
+  const safeTable = sanitizeIdentifier(objectName);
+  const safeColumn = sanitizeIdentifier(columnName);
+  if (!safeTable || !safeColumn) return null;
+
+  const type = (columnType || '').toLowerCase();
+  const isNumeric = type.includes('int') || type.includes('decimal') || type.includes('numeric') || type.includes('float');
+
+  if (isNumeric) {
+    // 获取当前最大主键值
+    const maxRows = await sequelize.query(
+      `SELECT MAX(\`${safeColumn}\`) AS maxVal FROM \`${safeTable}\``,
+      { type: QueryTypes.SELECT, transaction }
+    );
+    const maxVal = maxRows?.[0]?.maxVal || 0;
+    // 生成一个大于最大值且带随机偏移的新主键
+    const randomOffset = Math.floor(Math.random() * 1000) + 1;
+    return Number(maxVal) + randomOffset;
+  } else {
+    // 字符串类型主键：生成随机后缀并检查唯一性
+    const uniqueSuffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const candidateValue = `${columnName}_${uniqueSuffix}`;
+    return candidateValue;
+  }
+}
+
 async function buildInsertExample(objectName, transaction) {
   const columns = await sequelize.query(
     `SELECT column_name AS name, data_type AS dataType, is_nullable AS isNullable, column_key AS columnKey, column_comment AS columnComment,
@@ -390,6 +514,7 @@ async function buildInsertExample(objectName, transaction) {
     const autoIncrement = (col.extra || '').toLowerCase().includes('auto_increment');
     const maxLength = col.maxLength || 128;
     const isUnique = uniqueCols.has(name);
+    const isPrimaryKey = col.columnKey === 'PRI';
     const enumValues =
       col.columnType && col.columnType.toLowerCase().startsWith('enum(')
         ? col.columnType
@@ -400,6 +525,15 @@ async function buildInsertExample(objectName, transaction) {
 
     if (autoIncrement) {
       continue;
+    }
+
+    // 为非自增主键生成唯一值
+    if (isPrimaryKey && !fkMap[name]) {
+      const uniquePK = await generateUniquePrimaryKey(objectName, name, col.dataType, transaction);
+      if (uniquePK !== null && uniquePK !== undefined) {
+        example[name] = uniquePK;
+        continue;
+      }
     }
 
     if (objectName === 'lab_result') {

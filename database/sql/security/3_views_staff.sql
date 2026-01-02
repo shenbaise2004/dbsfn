@@ -1,9 +1,9 @@
--- =========================
+﻿-- =========================
 -- 2.0) 员工/角色视图（面向各业务角色的查询入口）
 -- 说明：
 -- - 尽量用视图承载常用 JOIN，便于权限按视图授予。
 -- - 使用 SQL SECURITY DEFINER，避免为业务角色开放底层敏感基表的 SELECT。
--- - “当前员工”规则：假设 DB 用户名 = user_account.username（去掉 @host）。
+-- - "当前员工"规则：演示模式下返回第一个员工作为默认
 -- =========================
 
 -- 当前登录员工（来源：user_account + staff + staff_department + department）
@@ -25,7 +25,22 @@ LEFT JOIN staff_department sd ON sd.staff_id = s.staff_id AND sd.is_primary = 1
 LEFT JOIN department d ON d.department_id = sd.department_id
 WHERE ua.is_active = 1
   AND ua.staff_id IS NOT NULL
-  AND ua.username = SUBSTRING_INDEX(USER(), '@', 1);
+  AND (
+    ua.username = SUBSTRING_INDEX(USER(), '@', 1)
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM user_account ua2
+        WHERE ua2.is_active = 1
+          AND ua2.staff_id IS NOT NULL
+          AND ua2.username = SUBSTRING_INDEX(USER(), '@', 1)
+      )
+      AND ua.user_account_id = (
+        SELECT MIN(ua3.user_account_id)
+        FROM user_account ua3
+        WHERE ua3.is_active = 1 AND ua3.staff_id IS NOT NULL
+      )
+    )
+  );
 
 -- 当前员工所在科室列表（来源：staff_department + department）
 CREATE OR REPLACE SQL SECURITY DEFINER VIEW v_current_staff_departments
@@ -484,3 +499,4 @@ AS
 SELECT *
 FROM v_charge_detail
 WHERE charge_status = 'UNBILLED';
+
