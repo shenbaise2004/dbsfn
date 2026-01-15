@@ -473,6 +473,84 @@
     *   `payment_id`: BIGINT UNSIGNED, 原支付记录ID。
     *   `amount`: DECIMAL(12,2), 退款金额。
 
+### 4.8 E-R图
+
+本系统按照业务模块划分，共设计了7个实体-关系模型图 (E-R Diagram)。E-R图清晰地展示了各模块内实体之间的关联关系，包括一对一 (1:1)、一对多 (1:N) 和多对多 (M:N) 关系，以及实体的主要属性。以下是各模块的详细E-R图：
+
+#### 4.8.1 组织与人员模块 E-R图
+
+该模块描述了医院的组织架构与人力资源实体关系。核心实体包括 `department`（科室）和 `staff`（员工）。
+
+![组织与人员模块E-R图](database/sql/schema/E-R图/1_org.png)
+
+**关系说明**:
+- `staff` 与 `department`：多对多 (M:N)，支持员工多点执业。
+
+#### 4.8.2 患者与账号模块 E-R图
+
+该模块管理患者身份信息及系统统一认证。`patient` 实体存储患者基本信息，`user_account` 实体实现统一登录认证，可绑定员工或患者。
+
+![患者与账号模块E-R图](database/sql/schema/E-R图/2_patient.png)
+
+**关系说明**:
+- `user_account` 与 `patient`：一对一 (1:1)，患者可拥有一个登录账号。
+- `user_account` 与 `staff`：一对一 (1:1)，员工可拥有一个登录账号。
+- 约束：一个账号只能绑定患者或员工其中之一。
+
+#### 4.8.3 门诊业务模块 E-R图
+
+该模块覆盖门诊全流程，从排班、挂号到就诊诊断。`encounter`（就诊记录）是核心枢纽实体，连接挂号、排班等多个实体。
+
+![门诊业务模块E-R图](database/sql/schema/E-R图/3_outpatient.png)
+
+**关系说明**:
+- `doctor_schedule` 与 `registration`：多对一 (N:1)，一个医生可有多个排班记录。
+- `registration` 与 `encounter`：1对一 (1:1)，一次挂号对应一次就诊。
+- `diagnosis` 与 `encounter`：一对多 (1:N)，一次就诊可有多个诊断。
+
+#### 4.8.4 住院业务模块 E-R图
+
+该模块管理住院部资源与患者住院生命周期。包括病区 (`ward`)、床位 (`bed`)、入院记录 (`admission`) 和床位分配 (`bedassignment`) 等实体。
+
+![住院业务模块E-R图](database/sql/schema/E-R图/4_inpatient.png)
+
+**关系说明**:
+- `bed` 与 `ward`：多对一 (N:1)，床位归属于病区。
+- `bedassignment` 与 `admission`：多对一 (N:1)，一次住院可有多次床位分配（转床）。
+- `bedassignment` 与 `bed`：多对一 (N:1)，一个床位可被多次分配（时间维度）。
+
+#### 4.8.5 药品与处方模块 E-R图
+
+该模块管理药品目录及处方流转。`prescription`（处方）关联就诊记录，通过 `prescription_item` 明细表关联具体药品，`dispense` 记录发药操作。
+
+![药品与处方模块E-R图](database/sql/schema/E-R图/5_pharmacy.png)
+
+**关系说明**:
+- `prescription_item` 与 `prescription`：多对一 (N:1)，一张处方包含多条药品明细。
+- `prescription_item` 与 `drug`：多对一 (N:1)，一种药品可出现在多条明细中。
+- `dispense` 与 `prescription`：一对一 (1:1)，一张处方对应一条发药记录。
+
+#### 4.8.6 检验检查模块 E-R图
+
+该模块管理检验项目定义、检验申请与结果录入。`lab_order`（检验单）通过明细表关联检验项目，`lab_result` 存储具体检验结果。
+
+![检验检查模块E-R图](database/sql/schema/E-R图/6_lab.png)
+
+**关系说明**:
+- `lab_order_item` 与 `lab_order`：多对一 (N:1)，一张检验单包含多个检验项目。
+- `lab_order_item` 与 `lab_test`：多对一 (N:1)，一个检验项目可被多次申请。
+- `lab_result` 与 `lab_order_item`：一对一 (1:1)，每个检验明细对应一条结果记录。
+
+#### 4.8.7 收费与结算模块 E-R图
+
+该模块实现财务闭环，涵盖费用生成、发票管理、支付与退款全流程。`charge`（费用）是最小原子单元，`payment` 和 `refund` 记录资金流动。
+
+![收费与结算模块E-R图](database/sql/schema/E-R图/7_billing.png)
+
+**关系说明**:
+- `payment` 与 `invoice`：多对一 (N:1)，一张发票可有多笔支付。
+- `refund` 与 `payment`：多对一 (N:1)，一笔支付可有多次退款（部分退）。
+
 ## 五、数据库创建和数据加载
 
 本项目的数据库构建采用模块化、脚本化的方式进行，所有 SQL 代码均由版本控制系统管理。构建过程严格遵循“结构定义 (Schema) -> 业务逻辑 (Logic) -> 安全策略 (Security) -> 数据装载 (Seed)”的顺序。
